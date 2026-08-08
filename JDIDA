@@ -1,0 +1,401 @@
+local CoreGui = game:GetService("CoreGui")
+local Workspace = game:GetService("Workspace")
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local HttpService = game:GetService("HttpService")
+local LocalPlayer = Players.LocalPlayer
+
+-- Variables de configuration
+local WEBHOOK_URL = ""
+local skipBadFishEnabled = true
+
+-- Configuration par poisson (Notify mis sur TRUE par défaut)
+local fishSettings = {
+    ["Bass"]          = {keep = true, notify = true},
+    ["Perch"]         = {keep = true, notify = true},
+    ["Salmon"]        = {keep = true, notify = true},
+    ["Northern Pike"] = {keep = true, notify = true},
+    ["Dolphinfish"]   = {keep = true, notify = true},
+    ["Coelacanth"]    = {keep = true, notify = true},
+    ["Tuna"]          = {keep = true, notify = true},
+    ["Sailfish"]      = {keep = true, notify = true},
+    ["Marlin"]        = {keep = true, notify = true},
+}
+
+-- Couleurs personnalisées pour le texte des poissons
+local fishColors = {
+    ["Marlin"]        = Color3.fromRGB(255, 165, 0), -- Orange/Doré
+    ["Coelacanth"]    = Color3.fromRGB(80, 140, 255),-- Bleu
+    ["Sailfish"]      = Color3.fromRGB(255, 165, 0), -- Orange/Doré
+    ["Northern Pike"] = Color3.fromRGB(80, 255, 80),  -- Vert
+    ["Salmon"]        = Color3.fromRGB(200, 200, 200),-- Gris/Blanc
+    ["Tuna"]          = Color3.fromRGB(170, 90, 255), -- Violet
+    ["Perch"]         = Color3.fromRGB(200, 200, 200),-- Gris/Blanc
+    ["Dolphinfish"]   = Color3.fromRGB(80, 255, 80),  -- Vert
+    ["Bass"]          = Color3.fromRGB(180, 180, 180),-- Gris
+}
+
+-- Fonction d'envoi de notification Discord (Anti-doublon / Anti-spam strict)
+local lastSentTime = 0
+local lastFishSent = ""
+local isSendingWebhook = false
+
+local function sendDiscordNotification(fishName)
+    if WEBHOOK_URL == "" or not string.find(WEBHOOK_URL, "http") then 
+        return false
+    end
+
+    local currentTime = tick()
+
+    -- Empêche les requêtes simultanées et bloque l'envoi si le même poisson a été envoyé il y a moins de 8s
+    if isSendingWebhook or (fishName == lastFishSent and (currentTime - lastSentTime) < 8) or (currentTime - lastSentTime) < 3 then
+        return false
+    end
+
+    isSendingWebhook = true
+    lastSentTime = currentTime
+    lastFishSent = fishName
+
+    local requestFunc = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
+    if requestFunc then
+        local data = {
+            ["embeds"] = {{
+                ["title"] = "🎣 Fish Caught!",
+                ["description"] = "Player **" .. LocalPlayer.Name .. "** caught a fish!",
+                ["color"] = 65280,
+                ["fields"] = {
+                    {
+                        ["name"] = "Fish Name",
+                        ["value"] = "**" .. fishName .. "**",
+                        ["inline"] = true
+                    }
+                },
+                ["footer"] = {
+                    ["text"] = "Fish Notifier • " .. os.date("%X")
+                }
+            }}
+        }
+
+        pcall(function()
+            requestFunc({
+                Url = WEBHOOK_URL,
+                Method = "POST",
+                Headers = {
+                    ["Content-Type"] = "application/json"
+                },
+                Body = HttpService:JSONEncode(data)
+            })
+        end)
+    end
+
+    task.wait(2)
+    isSendingWebhook = false
+    return true
+end
+
+-- Nettoyage de l'ancien GUI
+if CoreGui:FindFirstChild("FishScriptGUI") then
+    CoreGui.FishScriptGUI:Destroy()
+end
+
+-- Création du ScreenGui
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "FishScriptGUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = CoreGui
+
+-- Fenêtre Principale
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, 270, 0, 450)
+mainFrame.Position = UDim2.new(0.05, 0, 0.25, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = mainFrame
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(180, 0, 0)
+mainStroke.Thickness = 1.5
+mainStroke.Parent = mainFrame
+
+-- Script Draggable
+local dragging, dragInput, dragStart, startPos
+
+local function update(input)
+    local delta = input.Position - dragStart
+    mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+end
+
+mainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = input.Position
+        startPos = mainFrame.Position
+
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+mainFrame.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        update(input)
+    end
+end)
+
+-- Titre
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 35)
+title.BackgroundColor3 = Color3.fromRGB(120, 0, 0)
+title.Text = "skip bad fish /اتصفية الأسماك الخايسة"
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.Font = Enum.Font.SourceSansBold
+title.TextSize = 15
+title.Parent = mainFrame
+
+local titleCorner = Instance.new("UICorner")
+titleCorner.CornerRadius = UDim.new(0, 8)
+titleCorner.Parent = title
+
+-- Champ Webhook (TextBox)
+local webhookBox = Instance.new("TextBox")
+webhookBox.Size = UDim2.new(0.9, 0, 0, 26)
+webhookBox.Position = UDim2.new(0.05, 0, 0.09, 0)
+webhookBox.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+webhookBox.Text = ""
+webhookBox.PlaceholderText = "Paste Webhook URL here..."
+webhookBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+webhookBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 150)
+webhookBox.Font = Enum.Font.SourceSans
+webhookBox.TextSize = 12
+webhookBox.ClearTextOnFocus = false
+webhookBox.Parent = mainFrame
+
+local boxCorner = Instance.new("UICorner")
+boxCorner.CornerRadius = UDim.new(0, 5)
+boxCorner.Parent = webhookBox
+
+-- Bouton "Save Webhook"
+local saveBtn = Instance.new("TextButton")
+saveBtn.Size = UDim2.new(0.9, 0, 0, 22)
+saveBtn.Position = UDim2.new(0.05, 0, 0.16, 0)
+saveBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 0)
+saveBtn.Text = "Save Webhook"
+saveBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+saveBtn.Font = Enum.Font.SourceSansBold
+saveBtn.TextSize = 12
+saveBtn.Parent = mainFrame
+
+local saveCorner = Instance.new("UICorner")
+saveCorner.CornerRadius = UDim.new(0, 5)
+saveCorner.Parent = saveBtn
+
+saveBtn.MouseButton1Click:Connect(function()
+    WEBHOOK_URL = webhookBox.Text
+    saveBtn.Text = "OK! Webhook Saved"
+    saveBtn.BackgroundColor3 = Color3.fromRGB(0, 180, 0)
+    task.wait(1.5)
+    saveBtn.Text = "Save Webhook"
+    saveBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 0)
+end)
+
+-- Bouton "Skip Bad Fish"
+local skipBtn = Instance.new("TextButton")
+skipBtn.Size = UDim2.new(0.9, 0, 0, 28)
+skipBtn.Position = UDim2.new(0.05, 0, 0.22, 0)
+skipBtn.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
+skipBtn.Text = "Skip / تخطي: ON"
+skipBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+skipBtn.Font = Enum.Font.SourceSansBold
+skipBtn.TextSize = 13
+skipBtn.Parent = mainFrame
+
+local btnCorner = Instance.new("UICorner")
+btnCorner.CornerRadius = UDim.new(0, 6)
+btnCorner.Parent = skipBtn
+
+skipBtn.MouseButton1Click:Connect(function()
+    skipBadFishEnabled = not skipBadFishEnabled
+    if skipBadFishEnabled then
+        skipBtn.Text = "Skip / تخطي: ON"
+        skipBtn.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
+    else
+        skipBtn.Text = "Skip / تخطي: OFF"
+        skipBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    end
+end)
+
+-- Liste défilante des poissons
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(0.92, 0, 0.68, 0)
+scroll.Position = UDim2.new(0.04, 0, 0.30, 0)
+scroll.BackgroundTransparency = 1
+scroll.CanvasSize = UDim2.new(0, 0, 0, 320)
+scroll.ScrollBarThickness = 4
+scroll.ScrollBarImageColor3 = Color3.fromRGB(180, 0, 0)
+scroll.Parent = mainFrame
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Padding = UDim.new(0, 5)
+listLayout.Parent = scroll
+
+local orderedFishNames = {
+    "Bass",
+    "Perch",
+    "Salmon",
+    "Northern Pike",
+    "Dolphinfish",
+    "Coelacanth",
+    "Tuna",
+    "Sailfish",
+    "Marlin"
+}
+
+-- Génération des boutons
+for _, fishName in ipairs(orderedFishNames) do
+    local rowFrame = Instance.new("Frame")
+    rowFrame.Size = UDim2.new(1, 0, 0, 28)
+    rowFrame.BackgroundTransparency = 1
+    rowFrame.Parent = scroll
+
+    local textColor = fishColors[fishName] or Color3.fromRGB(255, 255, 255)
+
+    -- Bouton Skip / Keep
+    local keepBtn = Instance.new("TextButton")
+    keepBtn.Size = UDim2.new(0.65, -2, 1, 0)
+    keepBtn.Position = UDim2.new(0, 0, 0, 0)
+    keepBtn.BackgroundColor3 = fishSettings[fishName].keep and Color3.fromRGB(160, 0, 0) or Color3.fromRGB(35, 35, 35)
+    keepBtn.Text = fishName .. (fishSettings[fishName].keep and ": ON" or ": OFF")
+    keepBtn.TextColor3 = textColor
+    keepBtn.Font = Enum.Font.SourceSansBold
+    keepBtn.TextSize = 13
+    keepBtn.Parent = rowFrame
+
+    local kCorner = Instance.new("UICorner")
+    kCorner.CornerRadius = UDim.new(0, 4)
+    kCorner.Parent = keepBtn
+
+    keepBtn.MouseButton1Click:Connect(function()
+        fishSettings[fishName].keep = not fishSettings[fishName].keep
+        if fishSettings[fishName].keep then
+            keepBtn.Text = fishName .. ": ON"
+            keepBtn.BackgroundColor3 = Color3.fromRGB(160, 0, 0)
+        else
+            keepBtn.Text = fishName .. ": OFF"
+            keepBtn.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+        end
+    end)
+
+    -- Bouton Notification Discord
+    local notifyBtn = Instance.new("TextButton")
+    notifyBtn.Size = UDim2.new(0.33, -2, 1, 0)
+    notifyBtn.Position = UDim2.new(0.67, 2, 0, 0)
+    notifyBtn.BackgroundColor3 = fishSettings[fishName].notify and Color3.fromRGB(0, 100, 200) or Color3.fromRGB(40, 40, 40)
+    notifyBtn.Text = fishSettings[fishName].notify and "🔔 Webhook" or "🔕 Webhook"
+    notifyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    notifyBtn.Font = Enum.Font.SourceSansBold
+    notifyBtn.TextSize = 11
+    notifyBtn.Parent = rowFrame
+
+    local nCorner = Instance.new("UICorner")
+    nCorner.CornerRadius = UDim.new(0, 4)
+    nCorner.Parent = notifyBtn
+
+    notifyBtn.MouseButton1Click:Connect(function()
+        fishSettings[fishName].notify = not fishSettings[fishName].notify
+        if fishSettings[fishName].notify then
+            notifyBtn.Text = "🔔 Webhook"
+            notifyBtn.BackgroundColor3 = Color3.fromRGB(0, 100, 200)
+        else
+            notifyBtn.Text = "🔕 Webhook"
+            notifyBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+        end
+    end)
+end
+
+-- Simule la touche '2'
+local function pressKey2()
+    VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Two, false, game)
+    task.wait(0.05)
+    VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Two, false, game)
+end
+
+-- Détection du poisson
+local function getHookedFishName()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+
+    for _, v in ipairs(char:GetDescendants()) do
+        if (v:IsA("StringValue") or v:IsA("ObjectValue")) and fishSettings[tostring(v.Value)] ~= nil then
+            return tostring(v.Value)
+        end
+        for attrName, attrVal in pairs(v:GetAttributes()) do
+            if fishSettings[tostring(attrVal)] ~= nil then
+                return tostring(attrVal)
+            end
+        end
+    end
+
+    local pGui = LocalPlayer:FindFirstChild("PlayerGui")
+    if pGui then
+        for _, gui in ipairs(pGui:GetChildren()) do
+            local gName = gui.Name:lower()
+            if string.find(gName, "fish") or string.find(gName, "reel") or string.find(gName, "hook") or string.find(gName, "minigame") then
+                for _, v in ipairs(gui:GetDescendants()) do
+                    if v:IsA("TextLabel") and v.Visible then
+                        for fName, _ in pairs(fishSettings) do
+                            if string.find(v.Text, fName) then
+                                return fName
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return nil
+end
+
+-- Boucle de détection
+local isSkipping = false
+
+task.spawn(function()
+    while true do
+        task.wait(0.3)
+        local fishName = getHookedFishName()
+
+        if fishName and fishSettings[fishName] then
+            if skipBadFishEnabled and not isSkipping and fishSettings[fishName].keep == false then
+                isSkipping = true
+                pressKey2()
+                task.wait(0.25)
+                pressKey2()
+                task.wait(1.5)
+                isSkipping = false
+            elseif fishSettings[fishName].notify == true then
+                local sent = sendDiscordNotification(fishName)
+                if sent then
+                    -- Pause la boucle pendant 4s après un envoi réussi pour laisser le temps au poisson de disparaître
+                    task.wait(4)
+                end
+            end
+        end
+    end
+end)
